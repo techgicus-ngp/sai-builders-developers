@@ -1,0 +1,420 @@
+import React, { useMemo, useState } from 'react';
+
+import { L_BRAND, L_INK, L_LINE, L_PAPER, L_SHADOW, L_SOFT } from '../../theme/light';
+import {
+  EMPTY_FILTERS, FACING_OPTIONS, STATUS_OPTIONS, AREA_UNITS,
+  applyFilters, isEmpty, roadWidthOptions,
+} from '../../lib/filters';
+import { MONO } from '../../theme/tokens';
+
+/* Filter panel (मराठी). Only what the person READS is Marathi. The values
+   the filter works with (East, Booked, sq ft ...) stay exactly as they are
+   in lib/filters.js, so the matching logic and the admin data are untouched. */
+
+/* Devanagari fonts first, so Marathi never falls back to boxy glyphs */
+const MR = "'Noto Sans Devanagari', 'Nirmala UI', 'Mangal', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
+
+/* ── MARATHI TEXT ──────────────────────────────────────────────────── */
+const T = {
+  title: 'फिल्टर',
+  dialog: 'प्लॉट फिल्टर',
+  close: 'फिल्टर बंद करा',
+  all: 'सर्व',
+  of: 'पैकी',
+  areaRange: 'क्षेत्रफळ श्रेणी',
+  roadWidth: 'रस्त्याची रुंदी',
+  facing: 'Direction filter (दिशा)',
+  status: 'स्थिती',
+  min: 'किमान',
+  max: 'कमाल',
+  to: 'ते',
+  available: 'उपलब्ध',
+  booked: 'बुक',
+  clear: 'साफ करा',
+  apply: 'फिल्टर लावा',
+  metre: 'मी',
+  sqft: 'चौ. फूट',
+  sqm: 'चौ. मी.',
+};
+
+/* ── MARATHI NUMBERS ───────────────────────────────────────────────────
+   Set false to keep 0-9 digits and only translate the words. */
+const MARATHI_DIGITS = true;
+const DEVA = ['०', '१', '२', '३', '४', '५', '६', '७', '८', '९'];
+const dg = (s) => (MARATHI_DIGITS ? String(s).replace(/\d/g, (d) => DEVA[d]) : String(s));
+
+/* ── DIRECTIONS ──────────────────────────────────────────────────────
+   Plain direction names only. Corners are written as the two
+   directions joined, east/west first: पूर्व-उत्तर, पूर्व-दक्षिण,
+   पश्चिम-उत्तर, पश्चिम-दक्षिण.
+
+   "East", "NE", "north-east", "North East Facing", "east-north" all
+   resolve to the same key, so whatever lib/filters.js and the admin data
+   say, the label comes out right. Only the LABEL changes; the value the
+   filter matches on is untouched. */
+const DIR = {
+  e: 'पूर्व',
+  w: 'पश्चिम',
+  n: 'उत्तर',
+  s: 'दक्षिण',
+  en: 'पूर्व-उत्तर',
+  es: 'पूर्व-दक्षिण',
+  wn: 'पश्चिम-उत्तर',
+  ws: 'पश्चिम-दक्षिण',
+};
+
+/* the order the choices appear in, after सर्व */
+const DIR_ORDER = ['e', 'w', 'n', 's', 'en', 'es', 'wn', 'ws'];
+
+const WORD = { east: 'e', west: 'w', north: 'n', south: 's' };
+
+/* "North-East Facing" → 'en'; "W" → 'w'; unknown → null */
+const dirKey = (f) => {
+  const raw = String(f).toLowerCase().replace(/facing/g, '');
+  /* spelled-out words first, in any order: north-east, east north … */
+  const words = raw.match(/east|west|north|south/g);
+  const short = raw.replace(/[^a-z]/g, '');
+  /* otherwise only a 1–2 letter code (E, NE, SW) — never letters picked
+     out of some other word */
+  if (!words && short.length > 2) return null;
+  let letters = words ? words.map((w) => WORD[w]) : short.split('');
+  letters = [...new Set(letters)].filter((c) => 'ewns'.includes(c));
+  if (!letters.length || letters.length > 2) return null;
+  /* always east/west first, then north/south */
+  letters.sort((a, b) => 'ewns'.indexOf(a) - 'ewns'.indexOf(b));
+  const k = letters.join('');
+  return DIR[k] ? k : null;
+};
+
+const facingLabel = (f) => {
+  const k = dirKey(f);
+  return k ? DIR[k] : String(f);
+};
+
+const facingRank = (f) => {
+  const k = dirKey(f);
+  const i = k ? DIR_ORDER.indexOf(k) : -1;
+  return i === -1 ? DIR_ORDER.length : i;
+};
+
+/* पूर्व, पश्चिम, उत्तर, दक्षिण, then the four corners */
+const FACING_SORTED = [...FACING_OPTIONS].sort((a, b) => facingRank(a) - facingRank(b));
+
+/* Area unit label, whatever way lib/filters.js spells the unit
+   ("sq ft", "sqft", "ft²", "sq m", "m²" ...). Anything else shows as is. */
+const unitLabel = (u) => {
+  const s = String(u).toLowerCase();
+  if (/ft|feet|foot/.test(s)) return T.sqft;
+  if (/\bm\b|m2|m²|meter|metre|sqm|sq\.?\s*m/.test(s)) return T.sqm;
+  return String(u);
+};
+
+/* Status filter shows three choices: All, Available, Booked.
+   Each one is matched to the real value in STATUS_OPTIONS by name, so
+   lib/filters.js needs no change. If your list spells them differently,
+   edit the three patterns below. */
+const pick = (re, fallback) => STATUS_OPTIONS.find((s) => re.test(s)) || fallback;
+const AVAILABLE = pick(/avail/i, 'Available');
+const BOOKED = pick(/book/i, 'Booked');
+
+const Pill = ({ on, onClick, children }) => (
+  <button
+    type="button"
+    onClick={onClick}
+    aria-pressed={on}
+    style={{
+      font: `500 13px/1.2 ${MR}`,
+      color: on ? '#FFFFFF' : 'inherit',
+      background: on ? L_BRAND : 'transparent',
+      border: `1px solid ${on ? L_BRAND : L_LINE}`,
+      borderRadius: 999,
+      padding: '8px 13px',
+      cursor: 'pointer',
+      whiteSpace: 'nowrap',
+    }}
+  >
+    {children}
+  </button>
+);
+
+/* No letter-spacing and no upper-casing: both break Devanagari letters. */
+const Section = ({ label, children }) => (
+  <div style={{ display: 'grid', gap: 9 }}>
+    <div style={{
+      fontFamily: MR, fontSize: 13, fontWeight: 600, lineHeight: 1.3,
+      letterSpacing: 0, color: L_SOFT,
+    }}>
+      {label}
+    </div>
+    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7 }}>{children}</div>
+  </div>
+);
+
+/**
+ * Filters, staged then applied. The draft is local so trying a facing or
+ * typing a range doesn't repaint the layout on every keystroke — only
+ * "Apply filters" pushes a match set up to App.
+ *
+ * onApply(hits, draft): hits is a Set of plot names, or null when the
+ * draft is empty. Same shape App already hands PlanMap as `matches`.
+ *
+ * Sits on the LEFT: DetailPanel owns the right edge, and App's zoomTo
+ * already reserves 350px there when framing a plot.
+ */
+export default function FilterPanel({ plots, filters, onApply, onClose }) {
+  const [draft, setDraft] = useState(filters || EMPTY_FILTERS);
+  const set = (patch) => setDraft((d) => ({ ...d, ...patch }));
+
+  const roads = useMemo(() => roadWidthOptions(plots), [plots]);
+
+  const hits = useMemo(() => applyFilters(plots, draft), [plots, draft]);
+
+  const total = useMemo(() => plots.filter((p) => !p.isRoad).length, [plots]);
+
+  const field = {
+    font: `400 14px/1.2 ${MR}`,
+    color: 'inherit',
+    background: 'transparent',
+    border: `1px solid ${L_LINE}`,
+    borderRadius: 9,
+    padding: '10px 11px',
+    width: '100%',
+    minWidth: 0,
+  };
+
+  return (
+    <div
+      className="filter-panel"
+      lang="mr"
+      role="dialog"
+      aria-label={T.dialog}
+      style={{
+        position: 'absolute', top: 14, left: 14, zIndex: 7,
+        width: 320, maxWidth: 'calc(100vw - 28px)', maxHeight: 'calc(100% - 28px)',
+        display: 'flex', flexDirection: 'column',
+        background: L_PAPER,
+        border: `1px solid ${L_LINE}`,
+        borderRadius: 14,
+        boxShadow: L_SHADOW,
+        overflow: 'hidden',
+        color: L_INK,
+        fontFamily: MR,
+      }}
+    >
+      <style>{`
+        .filter-panel .fp-body::-webkit-scrollbar { width: 5px; }
+        .filter-panel .fp-body::-webkit-scrollbar-thumb {
+          background: ${L_LINE}; border-radius: 3px;
+        }
+
+        /* Tablet / small laptop: keep floating panel, just narrower & tighter */
+        @media (max-width: 900px) {
+          .filter-panel {
+            width: min(300px, calc(100vw - 24px)) !important;
+            top: 12px !important; left: 12px !important;
+          }
+        }
+
+        /* Phone landscape / small tablet: shrink further, tighten paddings */
+        @media (max-width: 640px) {
+          .filter-panel {
+            top: auto !important; left: 8px !important; right: 8px;
+            bottom: 8px; width: auto !important; max-height: 78% !important;
+          }
+          .filter-panel .fp-header {
+            padding: 12px 14px 9px !important;
+          }
+          .filter-panel .fp-body {
+            padding: 12px !important;
+            gap: 14px !important;
+          }
+          .filter-panel .fp-footer {
+            padding: 10px !important;
+          }
+        }
+
+        /* Phone portrait: more of the sheet used. Text stays at 13px or
+           more here: Devanagari at 12px is hard to read. */
+        @media (max-width: 420px) {
+          .filter-panel {
+            left: 6px !important; right: 6px; bottom: 6px;
+            max-height: 85% !important; border-radius: 12px !important;
+          }
+          .filter-panel .fp-title {
+            font-size: 14px !important;
+          }
+          .filter-panel .fp-footer {
+            grid-template-columns: 1fr 1.4fr !important;
+          }
+        }
+
+        /* Very small phones */
+        @media (max-width: 340px) {
+          .filter-panel .fp-body {
+            padding: 10px !important;
+            gap: 12px !important;
+          }
+          .filter-panel .fp-footer button {
+            padding: 10px 0 !important;
+          }
+        }
+
+        /* Short viewports (landscape phones): cap sheet height sensibly */
+        @media (max-height: 480px) {
+          .filter-panel {
+            max-height: 92% !important;
+          }
+        }
+      `}</style>
+
+      <header
+        className="fp-header"
+        style={{
+          display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+          padding: '14px 16px 11px', borderBottom: `1px solid ${L_LINE}`,
+        }}
+      >
+        <div
+          className="fp-title"
+          style={{
+            fontFamily: MR, fontSize: 15, fontWeight: 700, lineHeight: 1.2,
+            letterSpacing: 0, color: L_BRAND,
+          }}
+        >
+          {T.title}
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <span style={{ fontFamily: MR, fontSize: 13, color: L_SOFT }}>
+            {dg(hits ? hits.size : total)} {T.of} {dg(total)}
+          </span>
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label={T.close}
+              style={{
+                font: `400 18px/1 ${MONO}`, color: L_SOFT,
+                background: 'none', border: 'none', cursor: 'pointer', padding: 2,
+              }}
+            >
+              &times;
+            </button>
+          )}
+        </div>
+      </header>
+
+      <div
+        className="fp-body"
+        style={{
+          display: 'grid', gap: 18, padding: 16,
+          overflowY: 'auto', overscrollBehavior: 'contain',
+        }}
+      >
+        <Section label={T.areaRange}>
+          <div style={{ display: 'flex', gap: 7, width: '100%' }}>
+            {AREA_UNITS.map((u) => (
+              <Pill key={u} on={draft.unit === u} onClick={() => set({ unit: u })}>
+                {unitLabel(u)}
+              </Pill>
+            ))}
+          </div>
+          <div style={{
+            display: 'grid', gridTemplateColumns: '1fr auto 1fr',
+            alignItems: 'center', gap: 9, width: '100%',
+          }}>
+            <input
+              style={field}
+              type="number"
+              inputMode="decimal"
+              min="0"
+              placeholder={T.min}
+              aria-label={`${T.min} ${T.areaRange} (${unitLabel(draft.unit)})`}
+              value={draft.min}
+              onChange={(e) => set({ min: e.target.value })}
+            />
+            <span style={{ fontFamily: MR, fontSize: 13, color: L_SOFT }}>{T.to}</span>
+            <input
+              style={field}
+              type="number"
+              inputMode="decimal"
+              min="0"
+              placeholder={T.max}
+              aria-label={`${T.max} ${T.areaRange} (${unitLabel(draft.unit)})`}
+              value={draft.max}
+              onChange={(e) => set({ max: e.target.value })}
+            />
+          </div>
+        </Section>
+
+        {roads.length > 0 && (
+          <Section label={T.roadWidth}>
+            <Pill on={draft.road === 'All'} onClick={() => set({ road: 'All' })}>{T.all}</Pill>
+            {roads.map((w) => (
+              <Pill
+                key={w}
+                on={String(draft.road) === String(w)}
+                onClick={() => set({ road: w })}
+              >
+                {dg(w)} {T.metre}
+              </Pill>
+            ))}
+          </Section>
+        )}
+
+        <Section label={T.facing}>
+          <Pill on={draft.facing === 'All'} onClick={() => set({ facing: 'All' })}>{T.all}</Pill>
+          {FACING_SORTED.map((f) => (
+            <Pill key={f} on={draft.facing === f} onClick={() => set({ facing: f })}>
+              {facingLabel(f)}
+            </Pill>
+          ))}
+        </Section>
+
+        <Section label={T.status}>
+          <Pill on={draft.status === 'All'} onClick={() => set({ status: 'All' })}>{T.all}</Pill>
+          <Pill on={draft.status === AVAILABLE} onClick={() => set({ status: AVAILABLE })}>
+            {T.available}
+          </Pill>
+          <Pill on={draft.status === BOOKED} onClick={() => set({ status: BOOKED })}>
+            {T.booked}
+          </Pill>
+        </Section>
+      </div>
+
+      <footer
+        className="fp-footer"
+        style={{
+          display: 'grid', gridTemplateColumns: '1fr 1.6fr', gap: 9,
+          padding: 12, borderTop: `1px solid ${L_LINE}`,
+        }}
+      >
+        <button
+          type="button"
+          onClick={() => { setDraft(EMPTY_FILTERS); onApply(null, EMPTY_FILTERS); }}
+          disabled={isEmpty(draft)}
+          style={{
+            font: `500 14px/1.2 ${MR}`,
+            color: isEmpty(draft) ? L_SOFT : 'inherit',
+            background: 'transparent',
+            border: `1px solid ${L_LINE}`,
+            borderRadius: 10, padding: '11px 0',
+            cursor: isEmpty(draft) ? 'default' : 'pointer',
+          }}
+        >
+          {T.clear}
+        </button>
+        <button
+          type="button"
+          onClick={() => onApply(hits, draft)}
+          style={{
+            font: `600 14px/1.2 ${MR}`, color: '#FFFFFF',
+            background: L_BRAND, border: `1px solid ${L_BRAND}`,
+            borderRadius: 10, padding: '11px 0', cursor: 'pointer',
+          }}
+        >
+          {T.apply}
+        </button>
+      </footer>
+    </div>
+  );
+}
