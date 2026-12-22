@@ -1,7 +1,9 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import * as pdfjs from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+
+import AuthContext from '../context/Authcontext';
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -9,30 +11,31 @@ pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
    View-only PDF viewer.
 
    The PDF is never handed to the browser's own viewer (which has
-   Download / Print / Save buttons). Each page is drawn into a <canvas>
-   inside the app, with no text layer, so there is nothing to save,
-   select or copy. On top of that:
+   Download / Print / Save buttons). Each page is rendered onto an
+   offscreen canvas, stamped directly with a forensic watermark, and
+   drawn into a <canvas> with no text layer so there is nothing to
+   save, select or copy. On top of that:
 
-     - right-click, drag, text selection are off
-     - Ctrl/Cmd + S, P, C, A, U are blocked while it is open
-     - printing the page prints a blank sheet
-     - the pages blank out when the tab loses focus or is hidden
-       (snipping tools, app switcher, screen-recorder overlays), and
-       when PrintScreen or the Mac screenshot shortcut is pressed
-     - a watermark is tiled over every page, so any photo or capture
-       that still gets through carries the site name and date
+     - right-click, drag, text selection, copy and cut are off
+     - Save, Print, Copy, View-Source, and DevTools shortcuts are blocked
+     - printing the page outputs a blank "Printing is disabled" sheet
+     - pages lock behind a shield on blur, visibility loss, pagehide,
+       PrintScreen, screenshot shortcuts, DevTools shortcuts, or 3+
+       finger gestures until the user explicitly taps to resume
+     - a watermark with site name, viewer identity, and timestamp is
+       baked into the canvas pixels so it cannot be removed via DOM
 
-   A web page cannot stop the phone's own screenshot buttons or a
-   camera pointed at the screen — the watermark is the answer to those.
+   A web page cannot override OS hardware screenshot buttons or a
+   camera pointed at the screen — the baked watermark traces those.
    ═══════════════════════════════════════════════════════════════ */
 
-const WATERMARK = `${import.meta.env.VITE_SITE_NAME || 'Sai Builders & Developers'} · View only`;
+const SITE_NAME = import.meta.env.VITE_SITE_NAME || 'Sai Builders & Developers';
 const MAX_DPR = 2;
 
 const CSS = `
 .spv-root{position:fixed;inset:0;z-index:10000;display:flex;flex-direction:column;
   background:rgba(12,12,14,.96);color:#EEE;font:500 14px/1.3 system-ui,sans-serif;
-  -webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+  -webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-user-drag:none}
 .spv-bar{display:flex;align-items:center;gap:12px;padding:10px 14px;
   padding-top:max(10px,env(safe-area-inset-top));border-bottom:1px solid rgba(255,255,255,.12)}
 .spv-title{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:700}
@@ -40,28 +43,55 @@ const CSS = `
 .spv-x{width:40px;height:40px;border-radius:10px;border:1px solid rgba(255,255,255,.18);
   background:transparent;color:inherit;display:grid;place-items:center;cursor:pointer}
 .spv-x:hover{background:rgba(255,255,255,.08)}
+.spv-body{position:relative;flex:1;min-height:0;display:flex;flex-direction:column}
 .spv-scroll{flex:1;overflow:auto;-webkit-overflow-scrolling:touch;padding:16px 12px 40px}
 .spv-pages{max-width:900px;margin:0 auto;display:grid;gap:14px}
 .spv-page{position:relative;background:#fff;box-shadow:0 6px 24px rgba(0,0,0,.5);overflow:hidden}
-.spv-page canvas{display:block;width:100%;height:auto;pointer-events:none}
-.spv-wm{position:absolute;inset:-50%;pointer-events:none;transform:rotate(-30deg);
-  display:flex;flex-wrap:wrap;align-content:flex-start;gap:70px 90px;
-  color:rgba(120,20,20,.16);font:700 20px/1 system-ui,sans-serif;white-space:nowrap}
+.spv-page canvas{display:block;width:100%;height:auto;pointer-events:none;-webkit-user-drag:none}
 .spv-msg{padding:60px 20px;text-align:center;opacity:.75}
 .spv-shield{position:absolute;inset:0;background:#0C0C0E;display:grid;place-items:center;
-  text-align:center;padding:24px;z-index:2}
-.spv-hidden .spv-pages{visibility:hidden}
+  text-align:center;padding:24px;z-index:5;cursor:pointer}
+.spv-hidden .spv-pages{visibility:hidden;opacity:0;filter:blur(24px)}
 `;
 
 /* Printing while the viewer is open gives a blank page. */
-const PRINT_BLOCK = '@media print{body *{visibility:hidden!important}body::after{content:"Printing is disabled";visibility:visible}}';
+const PRINT_BLOCK = '@media print{html,body,body *{visibility:hidden!important}body::after{content:"Printing is disabled";visibility:visible;position:fixed;inset:0;display:grid;place-items:center}}';
 
-function Watermark() {
-  const items = Array.from({ length: 60 }, (_, i) => <span key={i}>{WATERMARK}</span>);
-  return <div className="spv-wm" aria-hidden="true">{items}</div>;
+/** Stamp a diagonal tiled watermark directly onto the rendered canvas pixels. */
+function drawWatermark(ctx, width, height, dpr, text) {
+  if (!ctx || !text) return;
+  const fontSize = Math.max(13, Math.round(14 * dpr));
+  ctx.save();
+  ctx.font = `700 ${fontSize}px system-ui, sans-serif`;
+  ctx.fillStyle = 'rgba(120, 20, 20, 0.16)';
+  ctx.textBaseline = 'middle';
+
+  const stepX = Math.max(ctx.measureText(text).width + 70 * dpr, 240 * dpr);
+  const stepY = 120 * dpr;
+  const diag = Math.hypot(width, height);
+
+  ctx.translate(width / 2, height / 2);
+  ctx.rotate(-Math.PI / 6);
+
+  for (let y = -diag; y <= diag; y += stepY) {
+    const rowOffset = (Math.round(y / stepY) % 2) * (stepX * 0.5);
+    for (let x = -diag - stepX; x <= diag; x += stepX) {
+      ctx.fillText(text, x + rowOffset, y);
+    }
+  }
+  ctx.restore();
 }
 
-function Page({ pdf, number, width }) {
+function clearClipboard() {
+  try { navigator.clipboard?.writeText(''); } catch { /* not allowed */ }
+}
+
+function isPrintScreenKey(e) {
+  const k = (e.key || '').toLowerCase();
+  return k === 'printscreen' || k === 'snapshot' || e.code === 'PrintScreen' || e.keyCode === 44;
+}
+
+function Page({ pdf, number, width, watermark }) {
   const ref = useRef(null);
 
   useEffect(() => {
@@ -73,30 +103,52 @@ function Page({ pdf, number, width }) {
       const base = page.getViewport({ scale: 1 });
       const dpr = Math.min(window.devicePixelRatio || 1, MAX_DPR);
       const viewport = page.getViewport({ scale: (width / base.width) * dpr });
+      const w = Math.floor(viewport.width);
+      const h = Math.floor(viewport.height);
+
+      /* Render into an offscreen canvas and bake the watermark before exposing pixels. */
+      const offscreen = document.createElement('canvas');
+      offscreen.width = w;
+      offscreen.height = h;
+      const offCtx = offscreen.getContext('2d');
+      task = page.render({ canvasContext: offCtx, viewport });
+      try {
+        await task.promise;
+      } catch {
+        return; /* cancelled on resize/close */
+      }
+      if (!alive || !ref.current) return;
+
+      drawWatermark(offCtx, w, h, dpr, watermark);
+
       const canvas = ref.current;
-      canvas.width = Math.floor(viewport.width);
-      canvas.height = Math.floor(viewport.height);
-      task = page.render({ canvasContext: canvas.getContext('2d'), viewport });
-      try { await task.promise; } catch { /* cancelled on resize/close */ }
+      canvas.width = w;
+      canvas.height = h;
+      canvas.getContext('2d')?.drawImage(offscreen, 0, 0);
     })();
     return () => { alive = false; if (task) task.cancel(); };
-  }, [pdf, number, width]);
+  }, [pdf, number, width, watermark]);
 
   return (
     <div className="spv-page">
       <canvas ref={ref} />
-      <Watermark />
     </div>
   );
 }
 
 export default function SecurePdfViewer({ url, title = 'Document', onClose }) {
   const scrollRef = useRef(null);
+  const auth = useContext(AuthContext);
+  const viewerTag = auth?.user?.email || auth?.user?.name || '';
   const [pdf, setPdf] = useState(null);
   const [error, setError] = useState('');
   const [width, setWidth] = useState(0);
   const [shielded, setShielded] = useState(false);
-  const timerRef = useRef(0);
+
+  const watermark = useMemo(() => {
+    const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ');
+    return [SITE_NAME, viewerTag, stamp, 'View only'].filter(Boolean).join(' · ');
+  }, [viewerTag]);
 
   /* Load: fetch the bytes ourselves and hand pdf.js the data, so the
      file's address never appears as a link or an <iframe>. */
@@ -130,10 +182,8 @@ export default function SecurePdfViewer({ url, title = 'Document', onClose }) {
     return () => ro.disconnect();
   }, []);
 
-  const flash = useCallback((ms = 1500) => {
+  const lock = useCallback(() => {
     setShielded(true);
-    clearTimeout(timerRef.current);
-    timerRef.current = setTimeout(() => setShielded(false), ms);
   }, []);
 
   /* Keyboard, focus, print and copy guards — only while open. */
@@ -142,32 +192,58 @@ export default function SecurePdfViewer({ url, title = 'Document', onClose }) {
       const k = (e.key || '').toLowerCase();
       if (k === 'escape') { onClose(); return; }
       const mod = e.ctrlKey || e.metaKey;
+
       if (mod && ['s', 'p', 'c', 'a', 'u', 'x'].includes(k)) {
         e.preventDefault();
         e.stopPropagation();
+        if (k === 's' || k === 'p') lock();
       }
+
+      /* DevTools & browser capture shortcuts */
+      if (
+        k === 'f12' ||
+        (e.ctrlKey && e.shiftKey && ['i', 'j', 'c', 'k', 's'].includes(k)) ||
+        (e.metaKey && e.altKey && ['i', 'j', 'c', 'u', 's'].includes(k))
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+        lock();
+      }
+
       /* macOS screenshot (Cmd+Shift+3/4/5) and Windows Snip (Win+Shift+S):
-         the modifier pair arrives before the capture does. */
-      if (e.shiftKey && (e.metaKey || k === 'meta' || k === 'os')) flash(2500);
-      if (k === 'printscreen') flash(2500);
-    };
-    const onKeyUp = (e) => {
-      if ((e.key || '').toLowerCase() === 'printscreen') {
-        flash(2500);
-        /* Windows puts the capture on the clipboard: overwrite it. */
-        try { navigator.clipboard?.writeText(''); } catch { /* not allowed */ }
+         lock until user explicitly taps to resume so waiting out a timer
+         with a crosshair open cannot reveal the document. */
+      if (e.shiftKey && (e.metaKey || k === 'meta' || k === 'os')) lock();
+
+      if (isPrintScreenKey(e)) {
+        e.preventDefault();
+        e.stopPropagation();
+        lock();
+        clearClipboard();
       }
     };
-    const hide = () => setShielded(true);
-    const onVis = () => { if (document.hidden) setShielded(true); };
+
+    const onKeyUp = (e) => {
+      if (isPrintScreenKey(e)) {
+        lock();
+        clearClipboard();
+      }
+    };
+
+    const onVis = () => { if (document.hidden) lock(); };
     const block = (e) => e.preventDefault();
 
     window.addEventListener('keydown', onKey, true);
     window.addEventListener('keyup', onKeyUp, true);
-    window.addEventListener('blur', hide);
+    window.addEventListener('blur', lock);
+    window.addEventListener('pagehide', lock);
+    window.addEventListener('beforeprint', lock);
     document.addEventListener('visibilitychange', onVis);
     document.addEventListener('copy', block, true);
-    window.addEventListener('beforeprint', hide);
+    document.addEventListener('cut', block, true);
+    document.addEventListener('selectstart', block, true);
+    document.addEventListener('dragstart', block, true);
+    document.addEventListener('contextmenu', block, true);
 
     const style = document.createElement('style');
     style.textContent = PRINT_BLOCK;
@@ -177,19 +253,28 @@ export default function SecurePdfViewer({ url, title = 'Document', onClose }) {
     document.body.style.overflow = 'hidden';
 
     return () => {
-      clearTimeout(timerRef.current);
       window.removeEventListener('keydown', onKey, true);
       window.removeEventListener('keyup', onKeyUp, true);
-      window.removeEventListener('blur', hide);
+      window.removeEventListener('blur', lock);
+      window.removeEventListener('pagehide', lock);
+      window.removeEventListener('beforeprint', lock);
       document.removeEventListener('visibilitychange', onVis);
       document.removeEventListener('copy', block, true);
-      window.removeEventListener('beforeprint', hide);
+      document.removeEventListener('cut', block, true);
+      document.removeEventListener('selectstart', block, true);
+      document.removeEventListener('dragstart', block, true);
+      document.removeEventListener('contextmenu', block, true);
       style.remove();
       document.body.style.overflow = prevOverflow;
     };
-  }, [onClose, flash]);
+  }, [onClose, lock]);
 
   const stop = (e) => e.stopPropagation();
+  const onTouch = (e) => {
+    e.stopPropagation();
+    /* Guard against 3-finger screenshot swipe gestures on mobile devices. */
+    if (e.touches && e.touches.length >= 3) lock();
+  };
 
   return createPortal(
     <div
@@ -201,13 +286,14 @@ export default function SecurePdfViewer({ url, title = 'Document', onClose }) {
       onDragStart={(e) => e.preventDefault()}
       onPointerDown={stop}
       onWheel={stop}
-      onTouchStart={stop}
+      onTouchStart={onTouch}
+      onTouchMove={onTouch}
     >
       <style>{CSS}</style>
       <div className="spv-bar">
         <div className="spv-title">
           {title}
-          <div className="spv-tag">View only</div>
+          <div className="spv-tag">View only · Screenshots disabled</div>
         </div>
         <button type="button" className="spv-x" onClick={onClose} aria-label="Close document">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
@@ -216,16 +302,18 @@ export default function SecurePdfViewer({ url, title = 'Document', onClose }) {
         </button>
       </div>
 
-      <div className="spv-scroll" ref={scrollRef} style={{ position: 'relative' }}>
-        {error && <div className="spv-msg">{error}</div>}
-        {!error && !pdf && <div className="spv-msg">Opening document…</div>}
-        {pdf && width > 0 && (
-          <div className="spv-pages">
-            {Array.from({ length: pdf.numPages }, (_, i) => (
-              <Page key={i + 1} pdf={pdf} number={i + 1} width={width} />
-            ))}
-          </div>
-        )}
+      <div className="spv-body">
+        <div className="spv-scroll" ref={scrollRef}>
+          {error && <div className="spv-msg">{error}</div>}
+          {!error && !pdf && <div className="spv-msg">Opening document…</div>}
+          {pdf && width > 0 && (
+            <div className="spv-pages">
+              {Array.from({ length: pdf.numPages }, (_, i) => (
+                <Page key={i + 1} pdf={pdf} number={i + 1} width={width} watermark={watermark} />
+              ))}
+            </div>
+          )}
+        </div>
         {shielded && (
           <div
             className="spv-shield"
@@ -234,7 +322,7 @@ export default function SecurePdfViewer({ url, title = 'Document', onClose }) {
           >
             <div>
               <div style={{ fontWeight: 700, marginBottom: 6 }}>Document hidden</div>
-              <div style={{ opacity: 0.7 }}>Tap to continue viewing</div>
+              <div style={{ opacity: 0.7 }}>Screenshots and screen capture are disabled. Tap to continue viewing.</div>
             </div>
           </div>
         )}
