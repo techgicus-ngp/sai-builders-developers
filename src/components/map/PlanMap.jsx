@@ -797,11 +797,24 @@ export default function PlanMap({
 
   const { toLL, toDraw, bounds } = layout;
 
-  /* the layout's centre, for the landmark distances */
-  const layoutCentre = useMemo(
-    () => toLL((bounds.x0 + bounds.x1) / 2, (bounds.y0 + bounds.y1) / 2),
-    [toLL, bounds],
-  );
+  /* the layout's centre (over the plots, not layout.bounds which includes
+     surrounding approach roads), for the landmark lines and distances */
+  const layoutCentre = useMemo(() => {
+    let x0 = Infinity;
+    let y0 = Infinity;
+    let x1 = -Infinity;
+    let y1 = -Infinity;
+    (layout.plots || []).forEach((p) => {
+      (p.pts || []).forEach(([x, y]) => {
+        if (x < x0) x0 = x;
+        if (y < y0) y0 = y;
+        if (x > x1) x1 = x;
+        if (y > y1) y1 = y;
+      });
+    });
+    if (x0 <= x1 && y0 <= y1) return toLL((x0 + x1) / 2, (y0 + y1) / 2);
+    return toLL((bounds.x0 + bounds.x1) / 2, (bounds.y0 + bounds.y1) / 2);
+  }, [layout.plots, toLL, bounds]);
 
   /* each plot with its live status, so the status filter matches what
      the map is showing */
