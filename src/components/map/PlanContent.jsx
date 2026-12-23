@@ -1,5 +1,11 @@
+
+
+
+
+
 // import React, { useMemo } from 'react';
 // import { pathWithHoles } from '../../lib/geometry';
+// import { curvedPlotPath } from '../../lib/plotCurves.js';
 // import { fittedNumberSize } from '../../lib/labels';
 // import { STATUS, statusKeyOf } from '../../theme/status';
 // import {
@@ -470,6 +476,7 @@
 // export default function PlanContent({
 //   layout, selected, matches, status, showNumbers, showStatus, hover, setHover, onPick,
 //   showImages = true,   // set false to hide open-space images
+//   plotDetails = {},    // from usePlotDetails(): { [plotName]: { curve, sides, netArea, … } }
 // }) {
 //   /* ── everything below depends only on `layout`, so it runs once ── */
 //   const boundaryD = useMemo(() => {
@@ -477,11 +484,17 @@
 //     return b && b.length > 2 ? pathWithHoles(b) : null;
 //   }, [layout]);
 
+//   /* Plots whose Firestore doc has curve.type === 'corner' get that corner
+//      drawn as a true arc of the stored radius (4.50 m on most corner plots,
+//      7.12 m on plot 1). Everything else keeps its CAD outline. */
 //   const pathById = useMemo(() => {
 //     const m = {};
-//     layout.features.forEach((f) => { m[f.i] = pathWithHoles(f.pts, f.holes); });
+//     layout.features.forEach((f) => {
+//       const det = f.kind === 'plot' ? plotDetails[f.name] : null;
+//       m[f.i] = (det && curvedPlotPath(f.pts, f.holes, det.curve)) || pathWithHoles(f.pts, f.holes);
+//     });
 //     return m;
-//   }, [layout]);
+//   }, [layout, plotDetails]);
 
 //   const numberSizes = useMemo(
 //     () => layout.plots.map((f) => fittedNumberSize(f, 3.2)),
@@ -620,6 +633,11 @@ import {
   KIND, MAPFONT, MONO, SANS, PLOT_STROKE, SEL_STROKE, SOCKET_FILL,
 } from '../../theme/tokens';
 import space1 from "../../assets/space.png"   // check filename: maybe "space1.jpeg"?
+import anOpen from '../../assets/spaces/anandvan/anandvan-open-space-552sqm.webp';
+import anAmenity from '../../assets/spaces/anandvan/anandvan-amenity-space-558sqm.webp';
+import avOpen from '../../assets/spaces/anandvan-vihar/anandvan-vihar-open-space-2786sqm.webp';
+import avAmenity from '../../assets/spaces/anandvan-vihar/anandvan-vihar-amenity-space-2786sqm.webp';
+import { useCurrentMapId } from '../../hooks/useCurrentMapId';
 import nala from "../../assets/nala.png"   // check filename: maybe "space1.jpeg"?
 
 
@@ -629,6 +647,77 @@ const PLAIN_FILL = '#F1ECE2';
 
 /* ── OPEN-SPACE IMAGES ─────────────────────────────────────────────── */
 const OPEN_KIND = 'open_space';
+
+/* One picture per space, made in that space's plan proportions.
+   `ratio` = width / depth. `turn` (0-3) rotates a picture by quarter turns;
+   leave it out to have it picked from the shape of the space. */
+const MAP_SPACE_IMAGES = {
+  jpq982Jm0Ra98OBhBCTd: {                       // Anandvan
+    open: { src: anOpen, ratio: 1.72, fit: 'edges' },
+    amenity: { src: anAmenity, ratio: 1.55 },
+  },
+  dtGHSuIBRVEUpnJDoow4: {                       // Anandvan Vihar
+    open: { src: avOpen, ratio: 0.71 },
+    amenity: { src: avAmenity, ratio: 0.72 },
+  },
+};
+const spaceType = (f) => (/amenity/i.test(labelOf(f)) ? 'amenity'
+  : f.kind === OPEN_KIND || /open\s*space/i.test(labelOf(f)) ? 'open' : null);
+
+/* The four corners of an outline, clockwise from top-left on screen. */
+function cornersOf(pts) {
+  const b = orientedBox(pts);
+  let deg = b.deg, w = b.w, h = b.h;
+  if (deg > 45) { deg -= 90; [w, h] = [h, w]; }
+  if (deg < -45) { deg += 90; [w, h] = [h, w]; }
+  const c = Math.cos((deg * Math.PI) / 180), sn = Math.sin((deg * Math.PI) / 180);
+  return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => {
+    const x = b.cx + (i * w * c - j * h * sn) / 2;
+    const y = b.cy + (i * w * sn + j * h * c) / 2;
+    return pts.reduce((best, p) => (
+      Math.hypot(p[0] - x, p[1] - y) < Math.hypot(best[0] - x, best[1] - y) ? p : best));
+  });
+}
+
+/* Corners where the longest edge of each side meet. A notch (MSEB) or a
+   rounded corner then no longer pulls the picture inward; the outline clips it. */
+function edgeCorners(pts) {
+  const q = cornersOf(pts);
+  const ux = q[1][0] - q[0][0] + q[2][0] - q[3][0];
+  const uy = q[1][1] - q[0][1] + q[2][1] - q[3][1];
+  const n = Math.hypot(ux, uy) || 1;
+  const c = ux / n, sn = uy / n;
+  const cx = pts.reduce((t, p) => t + p[0], 0) / pts.length;
+  const cy = pts.reduce((t, p) => t + p[1], 0) / pts.length;
+  const side = {};                                   // top, right, bottom, left
+  pts.forEach((a, i) => {
+    const b = pts[(i + 1) % pts.length];
+    const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy);
+    const mx = (a[0] + b[0]) / 2 - cx, my = (a[1] + b[1]) / 2 - cy;
+    const flat = Math.abs(dx * c + dy * sn) >= Math.abs(dy * c - dx * sn);
+    const k = flat ? (my * c - mx * sn < 0 ? 0 : 2) : (mx * c + my * sn > 0 ? 1 : 3);
+    if (!side[k] || len > side[k].len) side[k] = { a, dx, dy, len };
+  });
+  const meet = (i, j) => {
+    const e = side[i], f = side[j];
+    if (!e || !f) return null;
+    const den = e.dx * f.dy - e.dy * f.dx;
+    if (!den) return null;
+    const t = ((f.a[0] - e.a[0]) * f.dy - (f.a[1] - e.a[1]) * f.dx) / den;
+    return [e.a[0] + t * e.dx, e.a[1] + t * e.dy];
+  };
+  const out = [meet(0, 3), meet(0, 1), meet(2, 1), meet(2, 3)];
+  return out.every(Boolean) ? out : q;
+}
+
+/* Turn the corner order so a wide picture lies along the long side. */
+function turnCorners(q, ratio, turn) {
+  const len = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
+  const shape = (len(q[0], q[1]) + len(q[3], q[2])) / (len(q[1], q[2]) + len(q[0], q[3]));
+  const off = (r) => Math.abs(Math.log(r / ratio));
+  const t = turn != null ? turn : off(1 / shape) + 0.1 < off(shape) ? 1 : 0;
+  return q.map((_, i) => q[(i + t) % 4]);
+}
 
 const OPEN_IMAGES = [
   space1,   // OPEN SPACE 1
@@ -847,6 +936,7 @@ const isSpace = (f) =>
   f.kind !== 'plot' &&
   f.kind !== 'road' &&
   (f.kind === OPEN_KIND ||
+    /amenity/i.test(labelOf(f)) ||
     /open\s*space/i.test(labelOf(f)) ||
     EXTRA_SPACE_WORDS.test(labelOf(f)));
 
@@ -890,6 +980,37 @@ const Shape = React.memo(function Shape({
 const ImagesLayer = React.memo(function ImagesLayer({ spaces }) {
   return spaces.map((s) => {
     const clipId = `os-clip-${s.id}`;
+
+    /* Fitted corner to corner as two triangles, so nothing is cut off. */
+    if (s.mode === 'quad') {
+      const [a, b, c, d] = s.q;
+      const halves = [
+        { tri: [a, b, c], m: [b[0] - a[0], b[1] - a[1], c[0] - b[0], c[1] - b[1]] },
+        { tri: [a, c, d], m: [c[0] - d[0], c[1] - d[1], d[0] - a[0], d[1] - a[1]] },
+      ];
+      return (
+        <g key={`img${s.id}`} style={{ pointerEvents: 'none' }}>
+          <clipPath id={clipId}><path d={s.d} clipRule="evenodd" /></clipPath>
+          <g clipPath={`url(#${clipId})`}>
+            {halves.map(({ tri, m }, i) => {
+              const gx = (tri[0][0] + tri[1][0] + tri[2][0]) / 3;
+              const gy = (tri[0][1] + tri[1][1] + tri[2][1]) / 3;
+              /* grown a hair so no seam shows along the diagonal */
+              const points = tri.map((p) => `${gx + (p[0] - gx) * 1.006},${gy + (p[1] - gy) * 1.006}`).join(' ');
+              return (
+                <g key={i}>
+                  <clipPath id={`${clipId}-${i}`}><polygon points={points} /></clipPath>
+                  <g clipPath={`url(#${clipId}-${i})`}>
+                    <image href={s.src} width="1000" height="1000" preserveAspectRatio="none"
+                      transform={`matrix(${m.map((v) => v / 1000).join(' ')} ${a[0]} ${a[1]})`} />
+                  </g>
+                </g>
+              );
+            })}
+          </g>
+        </g>
+      );
+    }
 
     // largest undistorted rectangle inside the shape (no clip)
     if (s.mode === 'fit') {
@@ -1108,6 +1229,8 @@ export default function PlanContent({
     [layout]
   );
 
+  const mapId = useCurrentMapId();
+
   const spaces = useMemo(() => {
     const list = layout.features.filter(isSpace).sort((a, b) => numOf(a) - numOf(b));
 
@@ -1123,7 +1246,17 @@ export default function PlanContent({
       .map((f, idx) => {
         if (f.area != null && f.area < MIN_IMAGE_AREA) return null;
 
+        const mine = MAP_SPACE_IMAGES[mapId];
+        const type = mine && spaceType(f);
+        if (type) {
+          const img = mine[type];
+          const corners = img.fit === 'edges' ? edgeCorners(f.pts) : cornersOf(f.pts);
+          const q = turnCorners(corners, img.ratio, img.turn);
+          return { id: f.i, src: img.src, d: pathById[f.i], mode: 'quad', q };
+        }
+
         const nameKey = (f.title || f.name || '').trim();
+        if (/amenity/i.test(nameKey) && !f.image && !OPEN_IMAGE_BY_NAME[nameKey]) return null;
         const isNmrda = EXTRA_SPACE_WORDS.test(labelOf(f));
         const src =
           f.image ||
@@ -1153,7 +1286,7 @@ export default function PlanContent({
         return { ...base, mode: 'fill', box, tilt: box.deg + (TILT_ADJUST[nameKey] || 0) };
       })
       .filter(Boolean);
-  }, [layout, pathById]);
+  }, [layout, pathById, mapId]);
 
   /* ── one delegated handler pair instead of two closures per plot ── */
   const handleOver = (e) => {
