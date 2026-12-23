@@ -11,7 +11,7 @@ import { shareMap } from '../lib/share';
 import { QuotationCard, MapCard } from '../components/Cards';
 import {
   Avatar, CameraIcon, DocIcon, EmptyState, FilterChip, HomePartsStyles,
-  MapIcon, NavRail, SearchBar, ShareIcon, SignOutIcon, StatBar,
+  MapIcon, NavRail, SearchBar, ShareIcon, SignOutIcon,
 } from '../components/HomeParts';
 import saiLogoClear from '../assets/sai-logo.png';
 import bannerLg from '../assets/banner-hero.webp';
@@ -182,11 +182,6 @@ export default function EmployeeHome() {
     return list;
   }, [maps, mapSearch, mapFilter]);
 
-  const totalValue = useMemo(
-    () => quotations.reduce((acc, q) => acc + q.finalTotalAmount, 0),
-    [quotations],
-  );
-
   const openMap = (map) => navigate(`/maps/${encodeURIComponent(map.id)}`);
   const openQuotation = (q) => navigate(`/quotations/${q.id}`);
 
@@ -199,14 +194,6 @@ export default function EmployeeHome() {
   const railTabs = useMemo(() => TABS.map((t) => (
     t.key === 'quotations' ? { ...t, count: quotations.length } : t
   )), [quotations.length]);
-
-  const stats = (
-    <StatBar
-      quotationCount={quotations.length}
-      totalValue={totalValue}
-      mapCount={maps.length}
-    />
-  );
 
   // ── Tab bodies ───────────────────────────────────────────────────────
   const mapsTab = (
@@ -354,7 +341,6 @@ export default function EmployeeHome() {
           />
           <main className="shell-main">
             {tab === 0 && <Hero />}
-            <div className="shell-strip">{stats}</div>
             <div className="shell-content">{pane}</div>
           </main>
         </div>
@@ -394,8 +380,6 @@ export default function EmployeeHome() {
               <SignOutIcon />
             </button>
           </div>
-
-          {stats}
 
           <div className="segmented" role="tablist">
             {TABS.map((t, i) => (

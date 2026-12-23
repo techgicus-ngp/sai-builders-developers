@@ -54,8 +54,6 @@
 // export const statusDocValue = (key) => (STATUS[key] || STATUS.available).doc;
 
 
-import { PLOT_TONES } from './tokens';
-
 /* The two sale states.
 
    `doc` is what lands in Firestore, matching the Flutter app's
@@ -72,7 +70,7 @@ import { PLOT_TONES } from './tokens';
 export const STATUS = {
   available: {
     key: 'available', doc: 'Available', label: 'Available', legacy: [],
-    tones: PLOT_TONES, fill: '#E8D8B4', dot: '#E8D8B4', ink: '#3A2A12',
+    dot: '#F1ECE2', ink: '#1A1208',
   },
   // token: {
   //   key: 'token', doc: 'Token', label: 'Token', legacy: ['booked'],

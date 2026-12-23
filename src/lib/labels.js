@@ -14,5 +14,5 @@ export function roadLabelText(r) {
  */
 export function fittedNumberSize(plot, preferred) {
   const budget = (plot.ir || 3) / Math.hypot(0.29 * plot.name.length, 0.35);
-  return Math.min(preferred, budget);
+  return Math.min(preferred, budget * 0.75);
 }

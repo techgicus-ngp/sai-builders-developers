@@ -1805,13 +1805,13 @@ const NumbersLayer = React.memo(function NumbersLayer({
   return plots.map((f, i) => {
     if (f.name === selected) return null;
     const size = sizes[i];
-    if (size < 0.85) return null;   // smaller than this is a smudge, not a number
+    if (size < 0.65) return null;   // smaller than this is a smudge, not a number
     const dim = matches && !matches.has(f.name);
     /* Dark ink vanishes on the red and blue fills, so the number takes
        whatever the status says is legible on it — and stays dark on an
        off-white plot, which has no status to ask. */
     const st = showStatus ? stateOf(status, f.name) : null;
-    const ink = (st && st.fill && st.ink) || '#1A1208';
+    const ink = (st && st.key !== 'available' && st.fill && st.ink) || '#1A1208';
     return (
       <text
         key={`n${f.i}`} x={f.lp[0]} y={f.lp[1]} textAnchor="middle" dy="0.35em"
@@ -1964,7 +1964,7 @@ export default function PlanContent({
   }, [layout, plotDetails]);
 
   const numberSizes = useMemo(
-    () => layout.plots.map((f) => fittedNumberSize(f, 3.2)),
+    () => layout.plots.map((f) => fittedNumberSize(f, 2.3)),
     [layout]
   );
 
@@ -2061,7 +2061,7 @@ export default function PlanContent({
             /* Off-white unless the plot has a sale state AND the status
                view is up. Nothing else colours a plot. */
             const st = stateOf(status, f.name);
-            fill = (showStatus && st.fill) || PLAIN_FILL;
+            fill = (showStatus && st.key !== 'available' && st.fill) || PLAIN_FILL;
           }
           if (isSel) fill = SOCKET_FILL;   // the raised copy carries the real colour
 
