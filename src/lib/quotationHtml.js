@@ -216,7 +216,7 @@ export function quotationHtml(q, { company = DEFAULT_COMPANY, unit = 'Plot Quota
         ${amt('Registration', q.registrationAmount, { alt: true })}
         ${amt('Stamp + Reg Total', stampReg, { total: true })}
       </div>
-      <div class="gap"></div>
+      <!-- <div class="gap"></div>
 
       <div class="sec">3. Administrative Charges</div>
       <div class="table">
@@ -224,7 +224,7 @@ export function quotationHtml(q, { company = DEFAULT_COMPANY, unit = 'Plot Quota
         ${amt('Legal & 7/12', q.mutation)}
         ${amt('Maintenance (3 Years)', q.societyCharges)}
         ${amt('Admin Total', q.adminTotal, { total: true })}
-      </div>
+      </div> -->
     </div>
 
     <div class="col" style="flex:4">
@@ -233,7 +233,7 @@ export function quotationHtml(q, { company = DEFAULT_COMPANY, unit = 'Plot Quota
         ${sum('Plot Amount', q.totalPlotAmount)}
    
         ${sum('Stamp + Reg', stampReg)}
-        ${sum('Admin Charges', q.adminTotal)}
+        <!-- ${sum('Admin Charges', q.adminTotal)} -->
         <div class="grand" style="background:${GREEN}"><span>GRAND TOTAL</span><span>${inr(q.finalTotalAmount)}</span></div>
       </div>
       <div class="gap"></div>

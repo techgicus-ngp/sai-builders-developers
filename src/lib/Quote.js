@@ -354,8 +354,10 @@ export function emptyForm({ plotNo = '', areaSqft = 0, projectName = '' } = {}) 
     downPaymentOption: '20%',
     downPayment: '',
     stampDutyPercent: String(STAMP_PCT_DEFAULT),
-    mutation: String(MUTATION_DEFAULT),
-    societyCharges: String(SOCIETY_DEFAULT),
+    // mutation: String(MUTATION_DEFAULT),
+    // societyCharges: String(SOCIETY_DEFAULT),
+    mutation: '0',
+    societyCharges: '0',
     totalPlotAmount: '',
     adminTotal: '',
     quotationDate: dateIn(new Date()),
@@ -406,7 +408,8 @@ export function derive(f) {
   const stampDuty = (total * sdPct) / 100;
   const registration = autoRegistration(total);
 
-  const autoAdmin = stampDuty + registration + mutation + society;
+  // const autoAdmin = stampDuty + registration + mutation + society;
+  const autoAdmin = stampDuty + registration;
   const adminTotal = f.adminEdited ? num(f.adminTotal) : autoAdmin;
 
   return {
@@ -423,7 +426,8 @@ export function derive(f) {
     society,
     autoAdmin,
     adminTotal,
-    finalTotal: total + adminTotal,
+    // finalTotal: total + adminTotal,
+    finalTotal: total + stampDuty + registration,
   };
 }
 

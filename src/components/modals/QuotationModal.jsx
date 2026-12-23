@@ -377,7 +377,7 @@ export default function QuotationModal({
     ['Balance amount', d.balance],
     [`Stamp duty (${Math.round(d.stampDutyPercent)}%)`, d.stampDuty],
     ['Registration', d.registration],
-    ['Admin total', d.adminTotal],
+    // ['Admin total', d.adminTotal],
   ];
 
   const saveLabel = {
@@ -583,7 +583,7 @@ export default function QuotationModal({
           </div>
         </Section>
 
-        <Section title="Administrative charges">
+        {/* <Section title="Administrative charges">
           <div className="qm-grid">
             <Field
               label="Mutation & 7/12"
@@ -610,7 +610,7 @@ export default function QuotationModal({
               onRelease={release('adminEdited')}
             />
           </div>
-        </Section>
+        </Section> */}
 
         <div className="qm-lines">
           {lines.map(([l, v]) => (

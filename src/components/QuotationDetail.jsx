@@ -246,11 +246,11 @@ export default function QuotationDetail({
           <Row label="Sub total" value={stampReg} strong />
         </Section>
 
-        <Section title="Administrative charges">
+        {/* <Section title="Administrative charges">
           <Row label="Mutation & 7/12" value={q.mutation} />
           <Row label="Maintenance (3 years)" value={q.societyCharges} />
           <Row label="Admin total" value={q.adminTotal} strong />
-        </Section>
+        </Section> */}
 
         <div style={{
           display: 'flex', justifyContent: 'space-between', alignItems: 'baseline',
