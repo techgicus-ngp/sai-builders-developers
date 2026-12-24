@@ -3881,13 +3881,16 @@ export default function PlanMap({
      `!share && !status` blinks the colours off for the first frames of
      every load, while the status map is still coming down from
      Firestore. */
-  const canStatus = !share && !isShareUrl();
+  /* ── THE STATUS VIEW: ON BY DEFAULT IN THE APP, OFF BY DEFAULT ON A SHARED LINK ──
+     Both views share the same Status toggle and StatusLegend, while
+     uncontrolled shared links still start with status off unless turned on. */
+  const isShared = share || isShareUrl();
 
   const [ownNumbers, setOwnNumbers] = useState(showNumbers !== false);
-  const [ownStatus, setOwnStatus] = useState(true);
+  const [ownStatus, setOwnStatus] = useState(!isShared);
 
   const numbersOn = setShowNumbers ? showNumbers : ownNumbers;
-  const statusOn = canStatus && (setShowStatus ? showStatus !== false : ownStatus);
+  const statusOn = setShowStatus ? showStatus !== false : ownStatus;
   const toggleNumbers = setShowNumbers || setOwnNumbers;
   const toggleStatus = setShowStatus || setOwnStatus;
 
@@ -6136,15 +6139,10 @@ export default function PlanMap({
         showNumbers={numbersOn}
         setShowNumbers={toggleNumbers}
         showStatus={statusOn}
-        setShowStatus={canStatus ? toggleStatus : null}
+        setShowStatus={toggleStatus}
       />
 
-      {/* The key to the sale colours, and only where there are any. It
-          is up by default in the app, because the colours are — see
-          canStatus. */}
-      {canStatus && (
-        <StatusLegend plots={plots} status={status} show={statusOn} />
-      )}
+      <StatusLegend plots={plots} status={status} show={statusOn} />
 
       {ZOOM_DEBUG && dbg && selected && (
         <div style={{
