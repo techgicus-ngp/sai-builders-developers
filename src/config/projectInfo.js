@@ -56,7 +56,7 @@ export const PROJECT_INFO = {
     developer: 'श्री.स्वप्नील चंद्रकांत बोकन',
     contact: [
       // { name: 'स्वप्नील सर', phone: '90000 00001' },
-      {  phone: '8429292966' },
+      {  phone: '9970707067' },
       // { name: 'कार्यालय', phone: '90000 00002' },
     ],
   },
@@ -78,7 +78,7 @@ export const PROJECT_INFO = {
     developer: 'श्री.स्वप्नील चंद्रकांत बोकन',
     contact: [
       // { name: 'स्वप्नील सर', phone: '90000 00003' },
-       {  phone: '8788375505' },
+       {  phone: '9970707067' },
     ],
   },
 };
